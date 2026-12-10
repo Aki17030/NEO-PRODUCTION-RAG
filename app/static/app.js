@@ -197,7 +197,7 @@ document.getElementById("upload-btn").addEventListener("click", async () => {
     });
     if (!s3Res.ok) throw new Error(`S3 upload failed (${s3Res.status})`);
 
-    statusEl.textContent = "Indexing chunks into OpenSearch...";
+    statusEl.textContent = "Indexing chunks into ChromaDB...";
     const compRes = await fetch("/api/documents/complete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

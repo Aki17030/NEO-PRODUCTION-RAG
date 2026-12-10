@@ -114,7 +114,7 @@ def health_ready() -> dict[str, Any]:
     return {
         "status": "ready",
         "database": "connected",
-        "opensearch_configured": bool(settings.opensearch_endpoint),
+        "vector_store": "chroma",
         "s3_bucket": settings.s3_bucket,
     }
 

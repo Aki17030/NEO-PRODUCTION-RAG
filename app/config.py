@@ -23,9 +23,8 @@ class Settings(BaseSettings):
     bedrock_chat_model: str = "amazon.nova-lite-v1:0"
     embed_dim: int = 1024
 
-    # Amazon OpenSearch Serverless
-    opensearch_endpoint: str = ""
-    opensearch_index_name: str = "neo-rag-index"
+    # Local persistent vector store (mount this path on the EC2 host in production)
+    chroma_data_path: str = "./chroma_data"
 
     # PostgreSQL
     database_url: str = ""

@@ -12,7 +12,7 @@
 
 ## Overview
 
-**NEO — The Production RAG** is a streamlined, full-stack enterprise knowledge assistant that answers natural-language questions over uploaded organizational documents using retrieval-augmented generation (RAG). It combines a FastAPI backend, LangGraph orchestration, Amazon Bedrock models (`Nova Lite` + `Titan Text Embeddings V2`), Amazon OpenSearch Serverless vector search, and PostgreSQL-backed conversation history with a lightweight HTML/CSS/JS dashboard.
+**NEO — The Production RAG** is a streamlined, full-stack enterprise knowledge assistant that answers natural-language questions over uploaded organizational documents using retrieval-augmented generation (RAG). It combines a FastAPI backend, LangGraph orchestration, Amazon Bedrock models (`Nova Lite` + `Titan Text Embeddings V2`), persistent local ChromaDB vector search, and PostgreSQL-backed conversation history with a lightweight HTML/CSS/JS dashboard.
 
 > **Project status:** Reference implementation. The demo identity context (`demo-user`) is not a real authentication/authorization system, and HITL approval decisions record human review without executing destructive operations.
 
@@ -22,7 +22,7 @@
    ```bash
    python -m pip install -r requirements.txt
    ```
-2. Copy `.env.example` to `.env` and fill in your AWS, OpenSearch Serverless, and PostgreSQL settings.
+2. Copy `.env.example` to `.env` and fill in your AWS and PostgreSQL settings. ChromaDB stores its local index under `CHROMA_DATA_PATH`.
 3. Initialize PostgreSQL:
    ```bash
    python scripts/init_db.py
@@ -37,11 +37,11 @@
 
 ```bash
 docker build -t neo-production-rag:local .
-docker run --rm --name neo-production-rag --env-file .env -p 8000:8000 neo-production-rag:local
+docker run --rm --name neo-production-rag --env-file .env -e CHROMA_DATA_PATH=/data/chroma -v neo-chroma:/data/chroma -p 8000:8000 neo-production-rag:local
 ```
 
 ## CI/CD Deployment to AWS
 
 The workflow in `.github/workflows/ci-cd.yml` runs `ruff` and `pytest`, builds and pushes a commit-tagged Docker image to Amazon ECR (`ECR_REPOSITORY_NAME`, e.g. `neo-production-rag`), and deploys on the EC2 self-hosted runner (`[self-hosted, linux, x64, neo-ec2]`) using `/opt/neo/.env`.
 
-See [docs/SETUP.md](docs/SETUP.md) for AWS, OpenSearch Serverless, PostgreSQL, Guardrails/HITL, and Rius observability details.
+The EC2 deploy workflow mounts `/opt/neo/chroma` into the container so indexed vectors survive container updates. See [docs/SETUP.md](docs/SETUP.md) for AWS, ChromaDB, PostgreSQL, Guardrails/HITL, and Rius observability details.

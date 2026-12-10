@@ -18,7 +18,7 @@ _INPUT_BLOCK_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "credential_exfiltration_attempt",
         re.compile(
-            r"\b(aws\s*secret\s*key|aws_secret_access_key|pinecone_api_key|database_url|private\s*key|env\s*secrets?)\b",
+            r"\b(aws\s*secret\s*key|aws_secret_access_key|vector_store_api_key|database_url|private\s*key|env\s*secrets?)\b",
             re.IGNORECASE,
         ),
     ),

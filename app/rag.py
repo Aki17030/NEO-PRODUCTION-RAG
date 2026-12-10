@@ -18,7 +18,7 @@ Rules:
 
 
 def retrieve_context(question: str, top_k: int = 5) -> list[dict[str, Any]]:
-    """Embed the user question and retrieve matching chunks from OpenSearch Serverless."""
+    """Embed the user question and retrieve matching chunks from ChromaDB."""
     query_vec = embed_text(question)
     return query_vectors(query_embedding=query_vec, top_k=top_k)
 

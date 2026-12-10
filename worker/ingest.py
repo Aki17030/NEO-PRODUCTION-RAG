@@ -1,4 +1,4 @@
-"""Document extraction, chunking, embedding, and OpenSearch Serverless indexing."""
+"""Document extraction, chunking, embedding, and ChromaDB indexing."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def chunk_text(text: str, chunk_size: int = 900, overlap: int = 150) -> list[str
 
 
 def ingest_document(doc: dict[str, Any], actor: str = "demo-user") -> dict[str, Any]:
-    """Download a document from S3, embed its chunks, and index into OpenSearch Serverless."""
+    """Download a document from S3, embed its chunks, and index them in ChromaDB."""
     settings = get_settings()
     doc_id = doc["id"]
     filename = doc["filename"]

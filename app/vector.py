@@ -1,115 +1,49 @@
-"""Amazon OpenSearch Serverless vector index management, upsert, and semantic retrieval."""
+"""Persistent local ChromaDB storage and semantic retrieval."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 from typing import Any
-from urllib.parse import urlparse
 
-import boto3
-from opensearchpy import AWSV4SignerAuth, OpenSearch, RequestsHttpConnection
+import chromadb
 
 from app.config import get_settings
 
-
-def _extract_host(endpoint: str) -> str:
-    """Normalize an OpenSearch Serverless endpoint URL or hostname to its host."""
-    cleaned = endpoint.strip()
-    if "://" in cleaned:
-        parsed = urlparse(cleaned)
-        return parsed.netloc or parsed.path.strip("/")
-    return cleaned.strip("/")
+COLLECTION_NAME = "neo-rag"
 
 
 @lru_cache(maxsize=1)
-def get_opensearch_client() -> OpenSearch:
-    """Return a cached OpenSearch Serverless client authenticated with runtime IAM credentials."""
+def get_chroma_collection() -> Any:
+    """Return the persistent Chroma collection used for document chunks."""
     settings = get_settings()
-    if not settings.opensearch_endpoint:
-        raise RuntimeError("OPENSEARCH_ENDPOINT is not configured.")
-
-    credentials = boto3.Session().get_credentials()
-    if credentials is None:
-        raise RuntimeError("AWS credentials are not available for OpenSearch Serverless.")
-
-    auth = AWSV4SignerAuth(credentials, settings.aws_region, "aoss")
-    host = _extract_host(settings.opensearch_endpoint)
-    return OpenSearch(
-        hosts=[{"host": host, "port": 443}],
-        http_auth=auth,
-        use_ssl=True,
-        verify_certs=True,
-        connection_class=RequestsHttpConnection,
-        timeout=30,
+    client = chromadb.PersistentClient(path=settings.chroma_data_path)
+    return client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        metadata={"hnsw:space": "cosine"},
     )
 
 
-def ensure_index_exists() -> str:
-    """Ensure the configured OpenSearch Serverless k-NN index exists and return its name."""
-    settings = get_settings()
-    client = get_opensearch_client()
-    index_name = settings.opensearch_index_name
-
-    if not client.indices.exists(index=index_name):
-        body = {
-            "settings": {
-                "index": {
-                    "knn": True,
-                }
-            },
-            "mappings": {
-                "properties": {
-                    "embedding": {
-                        "type": "knn_vector",
-                        "dimension": settings.embed_dim,
-                        "method": {
-                            "name": "hnsw",
-                            "space_type": "cosinesimil",
-                            "engine": "faiss",
-                        },
-                    },
-                    "namespace": {"type": "keyword"},
-                    "chunk_id": {"type": "keyword"},
-                    "document_id": {"type": "keyword"},
-                    "filename": {"type": "keyword"},
-                    "chunk_index": {"type": "integer"},
-                    "text": {"type": "text"},
-                }
-            },
-        }
-        client.indices.create(index=index_name, body=body)
-    return index_name
-
-
 def upsert_chunks(vectors: list[dict[str, Any]], namespace: str = "default") -> int:
-    """Index embedded document chunks into OpenSearch Serverless in batches."""
+    """Persist embedded document chunks in ChromaDB."""
     if not vectors:
         return 0
-    client = get_opensearch_client()
-    index_name = ensure_index_exists()
-    batch_size = 100
-    total = 0
-    for i in range(0, len(vectors), batch_size):
-        batch = vectors[i : i + batch_size]
-        bulk_body: list[dict[str, Any]] = []
-        for item in batch:
-            meta = item.get("metadata", {})
-            # OpenSearch Serverless vector collections require auto-generated _id.
-            bulk_body.append({"index": {"_index": index_name}})
-            bulk_body.append(
-                {
-                    "chunk_id": item.get("id", ""),
-                    "namespace": namespace,
-                    "embedding": item["values"],
-                    "document_id": meta.get("document_id", ""),
-                    "filename": meta.get("filename", "unknown"),
-                    "chunk_index": meta.get("chunk_index", 0),
-                    "text": meta.get("text", ""),
-                }
-            )
-        client.bulk(body=bulk_body)
-        total += len(batch)
-    return total
+
+    collection = get_chroma_collection()
+    collection.upsert(
+        ids=[str(item["id"]) for item in vectors],
+        embeddings=[item["values"] for item in vectors],
+        metadatas=[
+            {
+                "namespace": namespace,
+                "document_id": str(item.get("metadata", {}).get("document_id", "")),
+                "filename": str(item.get("metadata", {}).get("filename", "unknown")),
+                "chunk_index": int(item.get("metadata", {}).get("chunk_index", 0)),
+                "text": str(item.get("metadata", {}).get("text", "")),
+            }
+            for item in vectors
+        ],
+    )
+    return len(vectors)
 
 
 def query_vectors(
@@ -117,38 +51,36 @@ def query_vectors(
     top_k: int | None = None,
     namespace: str = "default",
 ) -> list[dict[str, Any]]:
-    """Query OpenSearch Serverless for the top-K most relevant document chunks."""
+    """Query ChromaDB and return cosine similarity scores with chunk metadata."""
     settings = get_settings()
-    client = get_opensearch_client()
-    index_name = ensure_index_exists()
-    k = top_k if top_k is not None else settings.top_k
+    collection = get_chroma_collection()
+    total = collection.count()
+    if total == 0:
+        return []
+    requested_k = top_k if top_k is not None else settings.top_k
+    if requested_k <= 0:
+        return []
+    result = collection.query(
+        query_embeddings=[query_embedding],
+        n_results=min(requested_k, total),
+        where={"namespace": namespace},
+        include=["metadatas", "distances"],
+    )
 
-    body = {
-        "size": k,
-        "query": {
-            "knn": {
-                "embedding": {
-                    "vector": query_embedding,
-                    "k": k,
-                    "filter": {"term": {"namespace": namespace}},
-                }
-            }
-        },
-    }
-    res = client.search(index=index_name, body=body)
-    hits = res.get("hits", {}).get("hits", [])
+    ids = (result.get("ids") or [[]])[0]
+    metadatas = (result.get("metadatas") or [[]])[0]
+    distances = (result.get("distances") or [[]])[0]
     results: list[dict[str, Any]] = []
-    for hit in hits:
-        source = hit.get("_source", {})
-        score = hit.get("_score", 0.0) or 0.0
+    for chunk_id, metadata, distance in zip(ids, metadatas, distances, strict=False):
+        metadata = metadata or {}
         results.append(
             {
-                "id": source.get("chunk_id") or hit.get("_id", ""),
-                "score": round(float(score), 4),
-                "document_id": source.get("document_id", ""),
-                "filename": source.get("filename", "unknown"),
-                "chunk_index": source.get("chunk_index", 0),
-                "text": source.get("text", ""),
+                "id": chunk_id,
+                "score": round(1.0 - float(distance), 4),
+                "document_id": metadata.get("document_id", ""),
+                "filename": metadata.get("filename", "unknown"),
+                "chunk_index": metadata.get("chunk_index", 0),
+                "text": metadata.get("text", ""),
             }
         )
     return results

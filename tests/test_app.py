@@ -163,28 +163,23 @@ def test_graph_enriches_followup_query():
     assert result["answer"] == "Up to 5 days."
 
 
-def test_opensearch_upsert_and_query_preserves_namespace_and_cosine():
+def test_chromadb_upsert_and_query_preserves_namespace_and_cosine():
     from unittest.mock import MagicMock
     from app.vector import query_vectors, upsert_chunks
 
-    mock_client = MagicMock()
-    mock_client.indices.exists.return_value = False
-    mock_client.search.return_value = {
-        "hits": {
-            "hits": [
-                {
-                    "_id": "auto-1",
-                    "_score": 0.9123,
-                    "_source": {
-                        "chunk_id": "doc-1::chunk_0",
-                        "document_id": "doc-1",
-                        "filename": "handbook.pdf",
-                        "chunk_index": 0,
-                        "text": "20 days annual leave",
-                    },
-                }
-            ]
-        }
+    mock_collection = MagicMock()
+    mock_collection.count.return_value = 5
+    mock_collection.query.return_value = {
+        "ids": [["doc-1::chunk_0"]],
+        "distances": [[0.0877]],
+        "metadatas": [[
+            {
+                "document_id": "doc-1",
+                "filename": "handbook.pdf",
+                "chunk_index": 0,
+                "text": "20 days annual leave",
+            }
+        ]],
     }
 
     vectors = [
@@ -200,22 +195,20 @@ def test_opensearch_upsert_and_query_preserves_namespace_and_cosine():
         }
     ]
 
-    with patch("app.vector.get_opensearch_client", return_value=mock_client):
+    with patch("app.vector.get_chroma_collection", return_value=mock_collection):
         count = upsert_chunks(vectors, namespace="tenant-a")
         results = query_vectors([0.1] * 1024, top_k=3, namespace="tenant-a")
 
     assert count == 1
-    create_kwargs = mock_client.indices.create.call_args.kwargs
-    emb_prop = create_kwargs["body"]["mappings"]["properties"]["embedding"]
-    assert emb_prop["dimension"] == 1024
-    assert emb_prop["method"]["space_type"] == "cosinesimil"
+    upsert_kwargs = mock_collection.upsert.call_args.kwargs
+    assert upsert_kwargs["ids"] == ["doc-1::chunk_0"]
+    assert upsert_kwargs["metadatas"][0]["namespace"] == "tenant-a"
+    assert upsert_kwargs["embeddings"] == [[0.1] * 1024]
 
-    bulk_body = mock_client.bulk.call_args.kwargs["body"]
-    assert bulk_body[1]["namespace"] == "tenant-a"
-    assert bulk_body[1]["chunk_id"] == "doc-1::chunk_0"
-
-    search_body = mock_client.search.call_args.kwargs["body"]
-    assert search_body["query"]["knn"]["embedding"]["filter"] == {"term": {"namespace": "tenant-a"}}
+    query_kwargs = mock_collection.query.call_args.kwargs
+    assert query_kwargs["where"] == {"namespace": "tenant-a"}
+    assert query_kwargs["n_results"] == 3
+    assert query_kwargs["include"] == ["metadatas", "distances"]
     assert results == [
         {
             "id": "doc-1::chunk_0",
@@ -226,3 +219,17 @@ def test_opensearch_upsert_and_query_preserves_namespace_and_cosine():
             "text": "20 days annual leave",
         }
     ]
+
+
+def test_chromadb_query_empty_collection_returns_empty():
+    from unittest.mock import MagicMock
+    from app.vector import query_vectors
+
+    mock_collection = MagicMock()
+    mock_collection.count.return_value = 0
+
+    with patch("app.vector.get_chroma_collection", return_value=mock_collection):
+        results = query_vectors([0.1] * 1024, top_k=5)
+
+    assert results == []
+    mock_collection.query.assert_not_called()

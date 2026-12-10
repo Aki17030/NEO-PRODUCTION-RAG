@@ -82,10 +82,13 @@ jobs:
         run: |
           docker pull "$IMAGE"
           docker rm -f neo-production-rag || true
+          mkdir -p /opt/neo/chroma
           docker run -d \
             --name neo-production-rag \
             --restart unless-stopped \
             --env-file /opt/neo/.env \
+            -e CHROMA_DATA_PATH=/data/chroma \
+            -v /opt/neo/chroma:/data/chroma \
             -p 8000:8000 \
             "$IMAGE"
 
